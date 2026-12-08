@@ -7,7 +7,7 @@
 # EDL-flashable image via ptool + partition_ext.
 #
 # This replaces the legacy 20.04 + U-Boot path: there is no 20.04 base zip, no U-Boot patch,
-# and no qtestsign. Boot is XBL -> UEFI (from bp-fw) -> GRUB -> Linux.
+# and no qtestsign. Boot is XBL -> UEFI (from bp-fw) -> UKI (Linux).
 #
 # Version comes from the git tag (e.g. 1.2.0). The Dockerfile has its own version tag.
 ####################################################################################################################

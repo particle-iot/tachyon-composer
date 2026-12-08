@@ -12,10 +12,10 @@ This directory contains a self-contained UFS packaging tool. It does not depend 
 ```bash
 scripts/assemble/make_factory_img.sh \
   --bootbinaries /path/to/QCM6490_bootbinaries.zip \
-  --efi /path/to/efi.img \
+  --efi_a /path/to/efi.img \
   --dtb_a /path/to/dtb.img \
   --core_nhlos_a /path/to/nonhlos.img \
-  --system /path/to/system.img
+  --system_a /path/to/system.img
 ```
 
 The default output directory is `output/` under the current working directory.

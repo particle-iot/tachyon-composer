@@ -77,7 +77,7 @@ sectools secure-image --vouch-for <13 files> --image-id QUPV3 AOP SHRM XBL-CONFI
 Not signed here (`sign=no` in the map): partition tables, `logfs`, `cdt.bin`, the Qualcomm
 proprietary marker, `uefi_sec.mbn`/`imagefv.elf` (FV components folded into `uefi.elf`), and the
 filesystem/data images (`efi`, `system/rootfs`, `dtb`, `nonhlos`) — their integrity comes from the
-boot chain / GRUB, and `nonhlos` is a plain FAT filesystem.
+boot chain, and `nonhlos` is a plain FAT filesystem.
 
 ## Runtime note
 
