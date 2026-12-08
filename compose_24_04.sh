@@ -148,9 +148,11 @@ IMG="$IN/$BASE24"
 ROOT_MNT="$work/root"; mkdir -p "$ROOT_MNT"
 PART_LOOP=""
 loopdev="$(sudo losetup -fP --show "$IMG")"
-cleanup(){ set +e; sudo umount "$ROOT_MNT" 2>/dev/null; \
-  [ -n "$PART_LOOP" ] && sudo losetup -d "$PART_LOOP" 2>/dev/null; \
-  sudo losetup -d "$loopdev" 2>/dev/null; }
+# Runs as the EXIT trap and inline after step 1. It must not change shell options:
+# a `set +e` here would stay in effect for the rest of the script.
+cleanup(){ sudo umount "$ROOT_MNT" 2>/dev/null || true; \
+  [ -z "$PART_LOOP" ] || sudo losetup -d "$PART_LOOP" 2>/dev/null || true; \
+  sudo losetup -d "$loopdev" 2>/dev/null || true; }
 trap cleanup EXIT
 
 ready=0
