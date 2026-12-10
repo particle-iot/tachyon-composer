@@ -192,6 +192,7 @@ scripts/
   dtb/                  qcm6490-tachyon.dtb extractor / dtb.img builder
   assemble/             ptool + partition tables (rawprogram/patch generation)
   signing/              sign.sh + image-map + vendored sectoolsv2 (selectable-key signer)
+  swu/                  make-swu.sh: signed A/B update package (.swu) from an assembled factory image
 ```
 
 ---
@@ -220,6 +221,21 @@ There is no provisioning step, and `provision_ufs22.xml` must never be applied t
 that already boots — it re-creates the LUN holding the modem's IMEI and calibration. The
 manifest-driven form above always programs the right set of LUNs, including LUN 6, which the
 firmware set moved to in 1.2.6.
+
+## 🔁 Update package (.swu)
+
+`scripts/swu/make-swu.sh` turns an assembled factory image directory (the unzipped image) into a
+signed A/B update package. It is not part of the build pipeline yet and is run by hand, on a
+machine with `zstd`, `cpio`, `mtools`, `e2fsprogs` and `openssl`:
+
+```bash
+scripts/swu/make-swu.sh <factory dir> <tachyon-overlays checkout> <signing key> <signing cert> <output.swu>
+```
+
+The package holds what the factory image flashes into slot A (root filesystem, UKI, device tree,
+all firmware images). Its version, distribution and region come from the root filesystem; the
+device only installs a package for its own distribution and region
+(`tachyon-ab-install`, tachyon-overlays `overlays/add-ab-ota`).
 
 ## 🐛 Troubleshooting
 
