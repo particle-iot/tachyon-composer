@@ -5,7 +5,7 @@ QCM6490 (Quectel r108 baseband) platform. It takes a 24.04 base rootfs, the new 
 artifact, and a kernel device tree, applies an overlay stack, **signs the boot/firmware blobs
 itself with a selectable key**, and assembles an EDL-flashable image.
 
-Boot chain: **XBL → UEFI (from bp-fw) → GRUB → Linux**. There is no Ubuntu 20.04 base, no
+Boot chain: **XBL → UEFI (from bp-fw) → UKI (Linux kernel + initramfs)**. There is no Ubuntu 20.04 base, no
 U-Boot, and no `qtestsign` — that legacy path has been retired.
 
 For background, see the
@@ -147,7 +147,8 @@ re-signed hashes (it vouches for 10 boot blobs + ADSP/CDSP/WPSS from `QCM6490_fw
 1. **rootfs.ext4** — built from the 24.04 base `.img`, sized with headroom.
 2. **Overlay stack** — `tachyon-overlay-tool` applies `ubuntu-<variant>-24.04` (packages,
    Particle services, kernel pin) using the `INPUT_ENV` pins.
-3. **efi.img** — GRUB ESP (`scripts/efi/make-efi-img.sh`).
+3. **efi.img** — the ESP with the unified kernel image (UKI) as `EFI/BOOT/bootaa64.efi`. The UKI is
+   built from the kernel and initramfs of the finished rootfs (`scripts/efi/make-uki.sh`).
 4. **dtb.img** — `qcm6490-tachyon.dtb` extracted from the kernel modules deb (`scripts/dtb/`).
 5. **nonhlos.img** — region firmware (`em`/`na`), shipped pre-built in the bp-fw artifact.
 6. **Sign** — `scripts/signing/sign.sh` re-signs the boot/fw blobs + regenerates `multi_image.mbn`.
@@ -187,10 +188,11 @@ versions.json           Authoritative component versions + signing + env
 Dockerfile              Ubuntu 24.04 builder image
 keys/                   Signing keys (TEST keys only — see keys/README.md)
 scripts/
-  efi/                  GRUB ESP image builder
+  efi/                  ESP image + UKI builder
   dtb/                  qcm6490-tachyon.dtb extractor / dtb.img builder
   assemble/             ptool + partition tables (rawprogram/patch generation)
   signing/              sign.sh + image-map + vendored sectoolsv2 (selectable-key signer)
+  swu/                  make-swu.sh: signed A/B update package (.swu) from an assembled factory image
 ```
 
 ---
@@ -219,6 +221,21 @@ There is no provisioning step, and `provision_ufs22.xml` must never be applied t
 that already boots — it re-creates the LUN holding the modem's IMEI and calibration. The
 manifest-driven form above always programs the right set of LUNs, including LUN 6, which the
 firmware set moved to in 1.2.6.
+
+## 🔁 Update package (.swu)
+
+`scripts/swu/make-swu.sh` turns an assembled factory image directory (the unzipped image) into a
+signed A/B update package. It is not part of the build pipeline yet and is run by hand, on a
+machine with `zstd`, `cpio`, `mtools`, `e2fsprogs` and `openssl`:
+
+```bash
+scripts/swu/make-swu.sh <factory dir> <tachyon-overlays checkout> <signing key> <signing cert> <output.swu>
+```
+
+The package holds what the factory image flashes into slot A (root filesystem, UKI, device tree,
+all firmware images). Its version, distribution and region come from the root filesystem; the
+device only installs a package for its own distribution and region
+(`tachyon-ab-install`, tachyon-overlays `overlays/add-ab-ota`).
 
 ## 🐛 Troubleshooting
 

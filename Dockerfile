@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# particle-dockerfile-version=1.4
+# particle-dockerfile-version=1.6
 # this is the Dockerfile version.
 # Update this ARG to change the base image and recompile it!
 
@@ -14,6 +14,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 #    (nonhlos.img is shipped pre-built by the bp-fw artifact, not built here)
 #  - dosfstools (mkfs.vfat), e2fsprogs (mkfs.ext4), util-linux (losetup/sfdisk/partx, in base)
 #  - dpkg (dpkg-deb, in base): extract qcm6490-tachyon.dtb from the kernel deb
+#  - systemd-ukify (ukify): join kernel + initramfs + command line into the UKI on efi.img
 #  - libxml2-utils (xmllint), jq, xz-utils, rsync, zip/unzip
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 \
@@ -29,6 +30,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     e2fsprogs \
     dosfstools \
     mtools \
+    systemd-ukify \
     android-sdk-libsparse-utils \
     build-essential \
     device-tree-compiler \

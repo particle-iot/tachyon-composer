@@ -6,8 +6,9 @@
 #
 # Builds an EDL-flashable factory image:
 #   1) rootfs.ext4 from the 24.04 base .img (composer's normal rootfs)
-#   2) efi.img from the vendored GRUB ESP
-#   3) apply the tachyon-overlays stack to rootfs.ext4 (installs kernel, etc.)
+#   2) apply the tachyon-overlays stack to rootfs.ext4 (installs kernel, etc.)
+#   3) efi.img: the ESP with the UKI (kernel + initramfs of the finished rootfs
+#      + command line)
 #   4) dtb.img (qcm6490-tachyon.dtb) + nonhlos-<variant>.img
 #   5) SIGN the boot/firmware blobs from bp-fw (selectable key) — composer-owned
 #   6) assemble with ptool + partition_ext (signed bootbinaries + system + efi
@@ -131,7 +132,7 @@ content_gate(){
     echo "ERROR: content gate failed for $img (stage=$stage) — refusing to ship." >&2
     echo "       This is the signature of overlay writes lost before the image was persisted;" >&2
     echo "       check the overlay tool's unmount step (a swallowed umount failure means the" >&2
-    echo "       image was copied back while still mounted)." >&2
+    echo "       image file was read while still mounted)." >&2
     exit 1
   fi
   echo "OK: content gate passed ($stage): $img"
@@ -148,9 +149,11 @@ IMG="$IN/$BASE24"
 ROOT_MNT="$work/root"; mkdir -p "$ROOT_MNT"
 PART_LOOP=""
 loopdev="$(sudo losetup -fP --show "$IMG")"
-cleanup(){ set +e; sudo umount "$ROOT_MNT" 2>/dev/null; \
-  [ -n "$PART_LOOP" ] && sudo losetup -d "$PART_LOOP" 2>/dev/null; \
-  sudo losetup -d "$loopdev" 2>/dev/null; }
+# Runs as the EXIT trap and inline after step 1. It must not change shell options:
+# a `set +e` here would stay in effect for the rest of the script.
+cleanup(){ sudo umount "$ROOT_MNT" 2>/dev/null || true; \
+  [ -z "$PART_LOOP" ] || sudo losetup -d "$PART_LOOP" 2>/dev/null || true; \
+  sudo losetup -d "$loopdev" 2>/dev/null || true; }
 trap cleanup EXIT
 
 ready=0
@@ -172,6 +175,13 @@ fi
 used_kb=$(df -k "$ROOT_MNT" | tail -1 | awk '{print $3}')
 size=$(( used_kb*1024 + 6*1024*1024*1024 ))     # +6GB headroom for overlay (extra kernel, deps)
 size=$(( ((size+4095)/4096)*4096 ))
+# The image is flashed into system_a, which has a fixed size in the A/B layout.
+part_kb=$(sed -n 's/.*label="system_a"[^>]*size_in_kb="\([0-9]*\)".*/\1/p' "$PROJ/scripts/assemble/config/partition_ext.xml")
+[ -n "$part_kb" ] || { echo "ERROR: system_a not found in partition_ext.xml" >&2; exit 1; }
+if [ "$size" -gt $(( part_kb*1024 )) ]; then
+  echo "ERROR: rootfs image ($size bytes) does not fit system_a ($(( part_kb*1024 )) bytes)" >&2
+  exit 1
+fi
 label=$(sudo blkid -s LABEL -o value "${loopdev}p1" 2>/dev/null || true)
 uuid=$(sudo blkid -s UUID  -o value "${loopdev}p1" 2>/dev/null || true)
 [ -z "$label" ] && [ -n "$PART_LOOP" ] && label=$(sudo blkid -s LABEL -o value "$PART_LOOP" 2>/dev/null || true)
@@ -187,13 +197,8 @@ sudo umount "$ROOT_MNT"; cleanup; trap - EXIT
 fsck_gate "$ROOTFS" post-mkfs
 echo "OK: $ROOTFS"
 
-# ---- 2) efi.img (vendored GRUB) ---------------------------------------------
-section "2) efi.img (vendored GRUB)"
-( cd "$PROJ/scripts/efi" && ./make-efi-img.sh && mv -f efi.img "$OUT/efi.img" )
-echo "OK: $OUT/efi.img"
-
-# ---- 3) apply tachyon-overlays stack to rootfs.ext4 -------------------------
-section "3) overlay stack: $OVERLAY_STACK"
+# ---- 2) apply tachyon-overlays stack to rootfs.ext4 -------------------------
+section "2) overlay stack: $OVERLAY_STACK"
 RES_DIR="$work/overlay-resources"; mkdir -p "$RES_DIR"
 # The add-qcm6490-bp-fw overlay reads $RESOURCES/QCM6490_fw.zip and unpacks the platform firmware
 # (adsp/cdsp/qupv3fw + DSP libs) into /lib/firmware/qcom and /usr/lib/dsp. The composer must hand
@@ -211,15 +216,23 @@ ENV_OPT=(); [ -n "$OVERLAY_ENV" ] && ENV_OPT=(-e "$OVERLAY_ENV")
     -r "$RES_DIR" \
     -s "$OVERLAY_STACK" \
     -O "$OVERLAY_PATH" \
-    -E "$OUT/efi.img" \
     -d "$DEBUG" \
     "${ENV_OPT[@]}" ) || { echo "ERROR: overlay apply failed" >&2; exit 1; }
-# Final gate: the overlay tool dd-roundtrips and re-mounts the fs; verify the SHIPPED image is
-# metadata-consistent (superblock counts == group descriptors) before it gets assembled/flashed.
+# Final gate: the overlay tool has written to the fs through a loop mount; verify the SHIPPED image
+# is metadata-consistent (superblock counts == group descriptors) before it gets assembled/flashed.
 fsck_gate "$ROOTFS" post-overlay
 # e2fsck above proves the metadata; this proves the overlay's writes actually landed.
 content_gate "$ROOTFS" post-overlay
 echo "OK: overlay applied to $ROOTFS"
+
+# ---- 3) efi.img (the ESP) with the UKI --------------------------------------
+# The UKI is built from the finished rootfs, so it holds the kernel and the
+# initramfs the rootfs ships. The UEFI firmware starts it directly from the ESP.
+section "3) efi.img: UKI (kernel + initramfs of the finished rootfs)"
+( cd "$PROJ/scripts/efi" && ./make-efi-img.sh && mv -f efi.img "$OUT/efi.img" ) \
+  || { echo "ERROR: could not create efi.img" >&2; exit 1; }
+"$PROJ/scripts/efi/make-uki.sh" "$ROOTFS" "$OUT/efi.img" "$OUT/bootaa64.efi" \
+  || { echo "ERROR: could not build the UKI" >&2; exit 1; }
 
 # ---- 4) dtb.img + nonhlos-<variant>.img -------------------------------------
 section "4) dtb.img (qcm6490-tachyon.dtb)"
@@ -266,9 +279,9 @@ echo "OK: signed bootbinaries -> $SIGNED_BOOTBIN_ZIP"
 section "6) assemble factory image (ptool)"
 "$PROJ/scripts/assemble/make_factory_img.sh" \
   --bootbinaries "$SIGNED_BOOTBIN_ZIP" \
-  --system       "$ROOTFS" \
+  --system_a     "$ROOTFS" \
   --dtb_a        "$OUT/dtb.img" \
-  --efi          "$OUT/efi.img" \
+  --efi_a        "$OUT/efi.img" \
   --core_nhlos_a "$OUT/nonhlos.img" \
   --output       "$OUT/factory"
 
